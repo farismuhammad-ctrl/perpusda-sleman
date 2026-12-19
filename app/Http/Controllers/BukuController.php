@@ -5,18 +5,69 @@ namespace App\Http\Controllers;
 use App\Models\Buku;
 use App\Models\Genre;
 use Illuminate\Contracts\View\View;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class BukuController extends Controller
 {
-    public function index(): View
+    public function index(Request $request): View
     {
+        $validator = Validator::make($request->query(), [
+            'q' => ['nullable', 'string', 'max:100'],
+            'genre_id' => ['nullable', 'integer', 'exists:genres,id'],
+            'harga_min' => ['nullable', 'integer', 'min:0'],
+            'harga_max' => ['nullable', 'integer', 'min:0', Rule::when(filled($request->query('harga_min')), ['gte:harga_min'])],
+        ], [
+            'q.max' => 'Kata kunci maksimal 100 karakter.',
+            'q.string' => 'Kata kunci tidak valid.',
+            'genre_id.integer' => 'Genre yang dipilih tidak valid.',
+            'genre_id.exists' => 'Genre yang dipilih tidak valid.',
+            'harga_min.integer' => 'Harga minimum harus berupa bilangan bulat.',
+            'harga_min.min' => 'Harga minimum tidak boleh negatif.',
+            'harga_max.integer' => 'Harga maksimum harus berupa bilangan bulat.',
+            'harga_max.min' => 'Harga maksimum tidak boleh negatif.',
+            'harga_max.gte' => 'Harga maksimum tidak boleh lebih kecil daripada harga minimum.',
+        ]);
+
+        // Hanya nilai yang lolos validasi yang dipakai sebagai filter.
+        $errors = $validator->errors();
+        $input = collect($request->only(['q', 'genre_id', 'harga_min', 'harga_max']))
+            ->map(fn ($value) => is_scalar($value) ? (string) $value : '');
+        $filters = $input
+            ->reject(fn ($value, string $key) => $errors->has($key) || blank($value))
+            ->all();
+
+        $bukuList = Buku::query()
+            ->with('genre')
+            ->when($filters['q'] ?? null, function (Builder $query, string $kataKunci) {
+                $pola = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $kataKunci).'%';
+
+                $query->where(function (Builder $query) use ($pola) {
+                    $query->whereRaw("judul like ? escape '!'", [$pola])
+                        ->orWhereRaw("deskripsi like ? escape '!'", [$pola]);
+                });
+            })
+            ->when($filters['genre_id'] ?? null, fn (Builder $query, $genreId) => $query->where('genre_id', $genreId))
+            ->when(isset($filters['harga_min']), fn (Builder $query) => $query->where('harga', '>=', (int) $filters['harga_min']))
+            ->when(isset($filters['harga_max']), fn (Builder $query) => $query->where('harga', '<=', (int) $filters['harga_max']))
+            ->latest()
+            ->orderByDesc('id')
+            ->paginate(9)
+            ->withQueryString();
+
         return view('buku.index', [
-            'bukuList' => Buku::with('genre')->latest()->get(),
+            'bukuList' => $bukuList,
+            'genreList' => Genre::query()->orderBy('name')->get(),
+            'filters' => $filters,
+            'filterErrors' => $errors,
+            'input' => $input,
+            'filterAktif' => $input->contains(fn (string $value) => $value !== ''),
         ]);
     }
 

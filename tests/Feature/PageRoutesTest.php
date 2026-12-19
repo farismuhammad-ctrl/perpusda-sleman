@@ -24,9 +24,11 @@ test('route buku returns success and contains navbar and heading 1', function ()
     $response->assertStatus(200);
     $response->assertSee('Perpusda Sleman');
     $response->assertSee('Ini adalah buku');
-    $response->assertSee('Laskar Pelangi');
-    $response->assertSee('Bumi Manusia');
-    $response->assertSee('Filosofi Teras');
+    $response->assertSee('Menampilkan 1–9 dari 50 buku', false);
+
+    foreach (['Laskar Pelangi', 'Bumi Manusia', 'Filosofi Teras'] as $judul) {
+        $this->get('/buku?q='.urlencode($judul))->assertOk()->assertSee($judul);
+    }
 });
 
 test('route tentang-kami returns success and contains navbar and heading 1', function () {
